@@ -1,0 +1,31 @@
+# Dry-run proposal example (illustratief)
+
+```json
+{
+  "runId": "2026-07-23T10:00:00Z",
+  "mode": "dry-run",
+  "stats": {
+    "documentsScanned": 120,
+    "proposals": 84,
+    "skippedSelfLinks": 3,
+    "skippedExistingLinks": 11
+  },
+  "items": [
+    {
+      "itemId": "DMek-YXkS9S1VLvDs6wHzA",
+      "type": "news",
+      "locale": "nl",
+      "title": "BancaStato lanceert Bitcoin-handel via Sygnum en Avaloq",
+      "proposals": [
+        {
+          "phrase": "Bitcoin",
+          "targetType": "knowledge_base",
+          "targetSlug": "wat-is-bitcoin",
+          "targetPath": "/nl/knowledge-base/wat-is-bitcoin",
+          "reason": "keyword_match"
+        }
+      ]
+    }
+  ]
+}
+```

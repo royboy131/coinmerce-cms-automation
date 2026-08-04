@@ -1,0 +1,51 @@
+# Example — seed link catalog (illustratief)
+
+Nog geen live slugs — vervang met echte DatoCMS/export data.
+
+```yaml
+# locales: nl (voorbeeld)
+targets:
+  - type: knowledge_base
+    slug: binance-naar-coinmerce
+    title: Zo zet je jouw crypto over van Binance naar Coinmerce
+    path: /nl/knowledge-base/binance-naar-coinmerce   # VERIFY
+    keywords:
+      - Binance naar Coinmerce
+      - crypto overzetten van Binance
+      - MiCA-regelgeving
+      - Binance
+
+  - type: knowledge_base
+    slug: wat-is-bitcoin
+    title: Wat is Bitcoin?
+    path: /nl/knowledge-base/wat-is-bitcoin           # VERIFY
+    keywords:
+      - Bitcoin
+      - BTC
+
+  - type: knowledge_base
+    slug: wat-is-ethereum
+    title: Wat is Ethereum?
+    path: /nl/knowledge-base/wat-is-ethereum         # VERIFY
+    keywords:
+      - Ethereum
+      - ETH
+
+rules:
+  maxLinksPerDocument: 5
+  maxLinksPerTarget: 1
+  linkFirstOccurrenceOnly: true
+  allowNewsToNews: false
+  allowNewsToKnowledgeBase: true
+  allowKnowledgeBaseToKnowledgeBase: true
+  skipInsideExistingLinks: true
+  skipHeadings: true
+```
+
+## Sample source content
+
+Zie in deze repo:
+
+`docs/knowledge-base/binance-naar-coinmerce.md`
+
+Geschikt als eerste testcase: bevat termen als MiCA, Binance, Coinmerce, netwerken — ideaal om matching-regels te tunen zonder meteen alle news te raken.

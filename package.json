@@ -1,0 +1,21 @@
+{
+  "name": "news-article-generator",
+  "version": "1.0.0",
+  "description": "Automatic news articles for Coinmerce: Messari → DatoCMS with selection and brand voice",
+  "type": "module",
+  "main": "src/run.js",
+  "scripts": {
+    "run": "node src/run.js",
+    "test": "node --test src/select.test.js src/dast.test.js src/aiImage.test.js src/rewrite.test.js"
+  },
+  "engines": {
+    "node": ">=18"
+  },
+  "keywords": ["messari", "datocms", "news", "coinmerce"],
+  "license": "UNLICENSED",
+  "private": true,
+  "dependencies": {
+    "@datocms/cma-client-node": "^4.0.0",
+    "sharp": "^0.33.5"
+  }
+}
