@@ -4,3 +4,6 @@ node_modules/
 .DS_Store
 output/
 icon-cache/
+
+# Local working content (docx drafts, generated md)
+input/

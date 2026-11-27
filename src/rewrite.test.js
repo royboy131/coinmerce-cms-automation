@@ -6,6 +6,9 @@ import assert from 'node:assert/strict';
 import {
   enforceEnglishGlossary,
   enforceLocaleHeadings,
+  enforceSentenceCase,
+  enforceSentenceCaseHeadings,
+  looksLikeTitleCase,
   KEEP_ENGLISH_TERMS,
   DO_NOT_TRANSLATE_GLOSSARY,
 } from './rewrite.js';
@@ -93,5 +96,46 @@ describe('enforceLocaleHeadings', () => {
   it('returns falsy input unchanged', () => {
     assert.equal(enforceLocaleHeadings('', 'en'), '');
     assert.equal(enforceLocaleHeadings(undefined, 'en'), undefined);
+  });
+});
+
+describe('enforceSentenceCase', () => {
+  it('detects Title Case headlines', () => {
+    assert.equal(looksLikeTitleCase('Democrats Gain Control Of Congress'), true);
+    assert.equal(looksLikeTitleCase('Democrats gain control of Congress'), false);
+  });
+
+  it('converts Title Case English titles to sentence case', () => {
+    assert.equal(
+      enforceSentenceCase('Democrats Gain Control Of Congress: Implications For Crypto', 'en'),
+      'Democrats gain control of Congress: Implications for crypto'
+    );
+  });
+
+  it('converts Title Case Dutch titles to sentence case', () => {
+    assert.equal(
+      enforceSentenceCase('Democraten Krijgen Controle Over Het Congres: Gevolgen Voor Crypto', 'nl'),
+      'Democraten krijgen controle over het congres: Gevolgen voor crypto'
+    );
+  });
+
+  it('preserves tickers and known proper nouns', () => {
+    assert.equal(
+      enforceSentenceCase('Bitcoin ETF Inflows Rise As Ethereum Holds Steady', 'en'),
+      'Bitcoin ETF inflows rise as Ethereum holds steady'
+    );
+  });
+
+  it('leaves proper German sentence case alone', () => {
+    const de = 'Demokraten übernehmen die Kontrolle über den Kongress';
+    assert.equal(enforceSentenceCase(de, 'de'), de);
+  });
+
+  it('rewrites Title Case headings in the body', () => {
+    const body = 'Intro.\n\n## Election Outcomes\nDetails.\n\n## Looking Ahead\nMore.';
+    assert.equal(
+      enforceSentenceCaseHeadings(body, 'en'),
+      'Intro.\n\n## Election outcomes\nDetails.\n\n## Looking ahead\nMore.'
+    );
   });
 });

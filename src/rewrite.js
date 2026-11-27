@@ -15,14 +15,29 @@ const COINMERCE_VOICE = `Brand voice for Coinmerce, a crypto platform:
 - Sage: clear, educational; help people understand crypto so they can make better decisions.
 - Outlaw: accessible, not for insiders only; crypto for everyone, no hype.
 - Best Friend: supportive, honest, light humor when fitting; empowering, not creating dependency.
-- Tone: playful where appropriate, inspiring and empowering; short sentences, no jargon without explanation.
+- Tone: calm, measured, and approachable; short sentences, no jargon without explanation.
 - Do not promise returns or encourage speculation. Be honest and fair—no clickbait.
+
+Tone & intensity (CRITICAL):
+- Keep the framing calm and factual. Avoid sensational, thriller-style, or alarmist language.
+- Do not use dramatic words such as epidemic, crisis, devastating, shocking, panic, bloodbath, chaos, nightmare, meltdown, kill switch (unless quoting a product name briefly and neutrally).
+- Prefer neutral wording: "reported", "according to", "investors are watching", "the update means…".
+- Titles must be informative and calm — never clickbait or emotionally loaded.
+- Capitalization (CRITICAL): use sentence case for the title and all ## headings. Capitalize only the first word (and the first word after a colon), plus proper nouns and tickers (Bitcoin, Ethereum, SEC, ETF, BTC). Never Title Case / never capitalize every word. Wrong: "Democrats Gain Control Of Congress". Right: "Democrats gain control of Congress".
+- Stay focused on crypto: markets, assets, regulation, exchanges, blockchain, and what it means for crypto investors. Soft-pedal or skip non-crypto side drama.
+- Framing: when the source allows, emphasize constructive angles (clarity, adoption, product progress, what investors can learn). Stay factual — never invent positive outcomes — but avoid doom-heavy wording when a neutral or constructive framing fits.
 
 News desk rules (CRITICAL):
 - You are Coinmerce's editorial team reporting on external news. Never write as if Coinmerce hosts webinars, events, podcasts, or live sessions.
 - Do not use "we", "our webinar", "join us", "in this week's webinar", or similar unless Coinmerce is explicitly the organizer (it never is for sourced articles).
 - If the source mentions a webinar, video, or third-party event, report it in third person (e.g. "Analysts discussed…", "In a recent webinar, experts noted…").
-- Focus on the market news and facts relevant to crypto investors—not on promoting attendance to external events.`;
+- Focus on the market news and facts relevant to crypto investors—not on promoting attendance to external events.
+
+Factual accuracy (CRITICAL — never invent data):
+- ONLY use facts, figures, prices, percentages, dates, and named entities that appear in the provided source title/description (or explicit source body).
+- NEVER invent or "fill in" market prices (e.g. Bitcoin at $26,000), volumes, market caps, or timelines that are not in the source.
+- If the source is thin, write a shorter article based only on what is given. Prefer qualitative wording ("Bitcoin remained volatile") over fabricated numbers.
+- Outdated training knowledge is not a source — do not reuse memorized historical prices.`;
 
 /**
  * Crypto/finance terms that stay in English across every locale (nl, de).
@@ -81,6 +96,7 @@ export function enforceEnglishGlossary(text) {
 const BODY_STRUCTURE_BASE = `For the body (1000–2000 characters), use this structure (markdown-style):
 - Opening paragraph (no heading)
 - 2–3 section headings using ## only. Do not use ### or #.
+- ## headings in sentence case (first word only), e.g. "## What happened" not "## What Happened" / "## Election Outcomes".
 - Use **bold** sparingly for key terms or figures
 - Optional bullet list: lines starting with "- " with no blank lines between items
 - End with a clear CTA to read the full article at the source
@@ -89,7 +105,126 @@ Do not repeat the title in the body. Do not add "Read more" / "Lees meer" as a s
 /** English-only body structure — avoids Dutch/German heading examples leaking into EN. */
 const BODY_STRUCTURE_EN = `${BODY_STRUCTURE_BASE}
 - ALL ## headings MUST be English (e.g. ## What happened, ## What does this mean for investors).
-- Never use Dutch or German headings such as "Wat gebeurde er" or "Was ist passiert".`;
+- Never use Dutch or German headings such as "Wat gebeurde er" or "Was ist passiert".
+- Title in sentence case: "Democrats gain control of Congress: implications for crypto".`;
+
+/**
+ * Preferred casing for common proper nouns / tickers after sentence-case normalization.
+ * Longer phrases first so multi-word forms win over single tokens.
+ * @type {string[]}
+ */
+const SENTENCE_CASE_PROPER_NOUNS = [
+  'White House',
+  'Associated Press',
+  'CLARITY Act',
+  'Clarity Act',
+  'Layer 2',
+  'Bitcoin',
+  'Ethereum',
+  'Solana',
+  'Cardano',
+  'Avalanche',
+  'Polygon',
+  'Litecoin',
+  'Dogecoin',
+  'Ripple',
+  'Tether',
+  'Binance',
+  'Coinbase',
+  'Coinmerce',
+  'Cointelegraph',
+  'Decrypt',
+  'Polymarket',
+  'Democrats',
+  'Republicans',
+  'Congress',
+  'Senate',
+  'Trump',
+  'DeFi',
+  'Web3',
+  '1inch',
+  'SEC',
+  'CFTC',
+  'ETF',
+  'BTC',
+  'ETH',
+  'SOL',
+  'XRP',
+  'ADA',
+  'AVAX',
+  'USDT',
+  'USDC',
+  'NFT',
+  'DAO',
+  'FBI',
+  'AI',
+  'US',
+  'EU',
+  'UK',
+];
+
+/**
+ * Escapes a string for safe use inside a RegExp.
+ * @param {string} value
+ * @returns {string}
+ */
+function escapeRegExp(value) {
+  return String(value).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+/**
+ * Heuristic: most significant words start with an uppercase letter (Title Case).
+ * @param {string} text
+ * @returns {boolean}
+ */
+export function looksLikeTitleCase(text) {
+  const words = String(text || '')
+    .trim()
+    .split(/\s+/)
+    .filter((w) => /[\p{L}]{2,}/u.test(w));
+  if (words.length < 2) return false;
+  const capped = words.filter((w) => /^\p{Lu}/u.test(w));
+  return capped.length / words.length >= 0.55;
+}
+
+/**
+ * Converts Title Case titles/headings to sentence case.
+ * Capitalizes the first letter (and after : / . / ! / ?) and restores known proper nouns.
+ * For German (`de`), only rewrites when the text clearly looks like Title Case,
+ * so legitimate German noun capitalization is preserved.
+ * @param {string} text - Title or ## heading text (no leading ##).
+ * @param {string} [locale='en'] - Locale of the text.
+ * @returns {string}
+ */
+export function enforceSentenceCase(text, locale = 'en') {
+  if (!text) return text;
+  const trimmed = String(text).trim();
+  if (!trimmed) return trimmed;
+  if (locale === 'de' && !looksLikeTitleCase(trimmed)) {
+    return trimmed;
+  }
+
+  let out = trimmed.toLowerCase();
+  out = out.replace(/(^|[.!?…]\s*|:\s*|—\s*|–\s*)(\p{L})/gu, (_, sep, ch) => sep + ch.toUpperCase());
+
+  const proper = [...SENTENCE_CASE_PROPER_NOUNS].sort((a, b) => b.length - a.length);
+  for (const term of proper) {
+    const re = new RegExp(`\\b${escapeRegExp(term)}\\b`, 'gi');
+    out = out.replace(re, term);
+  }
+  return out;
+}
+
+/**
+ * Applies sentence case to every ## heading line in a markdown body.
+ * @param {string} body
+ * @param {string} [locale='en']
+ * @returns {string}
+ */
+export function enforceSentenceCaseHeadings(body, locale = 'en') {
+  if (!body) return body;
+  return String(body).replace(/^##\s+(.+)$/gm, (_, heading) => `## ${enforceSentenceCase(heading, locale)}`);
+}
 
 /**
  * Canonical section headings by meaning key and locale.
@@ -219,12 +354,14 @@ function appendDisclaimer(bodyText, locale, disclaimersByLocale) {
  * @returns {{ title: string, bodyText: string, previewText: string }}
  */
 function normalizeLocaleContent(raw, locale, config) {
-  let title = enforceEnglishGlossary((raw?.title || '').trim()) || 'News';
+  let title =
+    enforceSentenceCase(enforceEnglishGlossary((raw?.title || '').trim()) || 'News', locale) ||
+    'News';
   if (title.length > config.titleMaxLength) {
     title = truncateTitle(title, config.titleMaxLength);
   }
-  const body = enforceLocaleHeadings(
-    enforceEnglishGlossary((raw?.body || '').trim()),
+  const body = enforceSentenceCaseHeadings(
+    enforceLocaleHeadings(enforceEnglishGlossary((raw?.body || '').trim()), locale),
     locale
   );
   const bodyText = appendDisclaimer(body, locale, config.disclaimersByLocale);
@@ -317,13 +454,19 @@ async function openAiJson(apiKey, messages, options = {}) {
  * @returns {Promise<{ title: string, body: string }>}
  */
 async function rewriteEnglishArticle(article, apiKey) {
+  const sourceBody = (article.sourceBody || article.description || '').trim();
+  const sourceExcerpt =
+    sourceBody.length > 4500 ? `${sourceBody.slice(0, 4500).trim()}…` : sourceBody || 'No source body.';
+
   const userMessage = `Original title: ${article.title}
-Description: ${article.description || 'No description.'}
 Source: ${article.source?.sourceName || 'Unknown'}
 URL: ${article.url}
 Assets: ${(article.assets || []).map((a) => a.symbol || a.name).join(', ') || 'N/A'}
 
-Write the English (en) Coinmerce news article.
+SOURCE ARTICLE TEXT (only factual source — do not invent prices or facts beyond this):
+${sourceExcerpt}
+
+Write the English (en) Coinmerce news article based ONLY on the source text above.
 Return JSON only: { "title": "...", "body": "..." }
 Title max 75 characters. ${BODY_STRUCTURE_EN}`;
 
@@ -360,8 +503,8 @@ async function translateArticleLocale(english, targetLocale, apiKey) {
   const langName = targetLocale === 'de' ? 'German' : 'Dutch';
   const headingHint =
     targetLocale === 'de'
-      ? 'Use German ## headings (e.g. ## Was ist passiert).'
-      : 'Use Dutch ## headings (e.g. ## Wat gebeurde er).';
+      ? 'Use German ## headings in sentence case (e.g. ## Was ist passiert). Do not Title Case every word.'
+      : 'Use Dutch ## headings in sentence case (e.g. ## Wat gebeurde er). Do not Title Case every word (wrong: "Verkiezingsresultaten En Impact"; right: "Verkiezingsresultaten").';
 
   let lastError;
   for (let attempt = 1; attempt <= 3; attempt += 1) {
@@ -375,6 +518,7 @@ async function translateArticleLocale(english, targetLocale, apiKey) {
 
 Translate the Coinmerce news article from English to ${langName} (${targetLocale}).
 Keep markdown structure (## headings, **bold**, - bullets). ${headingHint}
+Title and ## headings must use sentence case — never capitalize every word.
 Natural native language — do not leave English sentences (except the glossary terms below).
 ${DO_NOT_TRANSLATE_GLOSSARY}
 Return JSON only: { "title": "...", "body": "..." }`,

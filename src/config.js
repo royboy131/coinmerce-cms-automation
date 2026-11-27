@@ -45,6 +45,130 @@ const EDUCATIONAL_KEYWORDS = [
 /** Keywords that suggest speculation / hype (slight negative or neutral). */
 const SPECULATION_KEYWORDS = ['moon', 'pump', 'get rich', '100x', 'fear', 'greed'];
 
+/**
+ * Headline/body words that sound sensational or thriller-like.
+ * Prefer calm, factual Coinmerce news over dramatic framing.
+ */
+const SENSATIONAL_KEYWORDS = [
+  'epidemic',
+  'massacre',
+  'bloodbath',
+  'devastat',
+  'apocalypse',
+  'catastrophe',
+  'chaos',
+  'panic',
+  'terror',
+  'shocking',
+  'explosive',
+  'kill switch',
+  'hacked freezer',
+  'crisis unfolds',
+  'nightmare',
+  'meltdown',
+];
+
+/**
+ * Signals that the piece is actually about crypto / markets / blockchain.
+ * Articles without a crypto signal are heavily downranked.
+ */
+const CRYPTO_SIGNAL_PATTERN =
+  /\b(bitcoin|btc|ethereum|eth|solana|sol\b|xrp|ripple|cardano|ada|avax|polygon|matic|crypto|cryptocurrenc|blockchain|defi|nft|stablecoin|web3|altcoin|token|binance|coinbase|on-?chain|wallet|miner|mining|staking|dao|layer[- ]?2|\bl2\b|etf|memecoin|meme coin|tether|usdt|usdc|doge|shib)\b/i;
+
+/**
+ * Constructive / upbeat crypto news signals (adoptions, products, clarity, growth).
+ * Prefer these over crackdowns, hacks, and bans when ranking the daily feed.
+ */
+const POSITIVE_NEWS_KEYWORDS = [
+  'approval',
+  'approves',
+  'approved',
+  'launch',
+  'launches',
+  'launched',
+  'partnership',
+  'partners with',
+  'adoption',
+  'adopts',
+  'milestone',
+  'record high',
+  'all-time high',
+  'ath',
+  'inflow',
+  'inflows',
+  'integration',
+  'integrates',
+  'upgrade',
+  'upgrades',
+  'mainnet',
+  'listing',
+  'lists ',
+  'green light',
+  'opens doors',
+  'expansion',
+  'expands',
+  'innovation',
+  'breakthrough',
+  'rally',
+  'institutional',
+  'spot etf',
+  'etf approved',
+  'goes live',
+  'rolls out',
+  'rollout',
+  'unveil',
+  'buys bitcoin',
+  'bought bitcoin',
+  'bitcoin treasury',
+  'treasury holder',
+  'accumulat',
+];
+
+/**
+ * Heavy / negative crypto news signals. Still allowed if nothing better exists,
+ * but ranked below constructive stories.
+ */
+const NEGATIVE_NEWS_KEYWORDS = [
+  'hack',
+  'hacked',
+  'heist',
+  'exploit',
+  'breach',
+  'stolen',
+  'theft',
+  'sanction',
+  'sanctions',
+  'ban',
+  'banned',
+  'cuts off',
+  'cut off',
+  'crackdown',
+  'lawsuit',
+  'sues',
+  'sued',
+  'indict',
+  'fraud',
+  'scam',
+  'collapse',
+  'bankrupt',
+  'seizure',
+  'illicit',
+  'money laundering',
+  'cyber war',
+  'quantum attack',
+  'losing bet',
+  'tax law',
+  'capital-gains tax',
+  'gains levy',
+];
+
+/**
+ * Stories we hard-skip when any non-negative crypto alternative exists
+ * (hacks/heists dominate crypto RSS and drown out constructive news).
+ */
+const HARD_NEGATIVE_NEWS_PATTERN =
+  /\b(hack|hacked|heist|exploit|breach|stolen|theft|cyber war|illicit|money laundering|cuts? off|sanctioned?|crackdown)\b/i;
+
 /** Max length for article title (compelling but honest, no clickbait). */
 const TITLE_MAX_LENGTH = 75;
 
@@ -92,6 +216,8 @@ const DEFAULT_DISCLAIMER = DISCLAIMERS_BY_LOCALE.en;
  *   priorityAssetSymbols: Set<string>,
  *   educationalKeywords: string[],
  *   speculationKeywords: string[],
+ *   sensationalKeywords: string[],
+ *   cryptoSignalPattern: RegExp,
  *   datocms: { newsItemTypeId: string, newsCategoryItemTypeId: string, textBlockItemTypeId: string, imageBlockItemTypeId: string, linkButtonItemTypeId: string }
  * }}
  */
@@ -107,6 +233,7 @@ export function loadConfig() {
   }
   return {
     newsapiAiApiKey: process.env.NEWSAPI_AI_API_KEY || '',
+    messariApiKey: process.env.MESSARI_API_KEY || '',
     disclaimer: disclaimersByLocale[defaultLocale] || DISCLAIMERS_BY_LOCALE.en,
     disclaimersByLocale,
     linkLabelByLocale: { ...LINK_LABEL_BY_LOCALE },
@@ -131,6 +258,11 @@ export function loadConfig() {
     priorityAssetSymbols: PRIORITY_ASSET_SYMBOLS,
     educationalKeywords: EDUCATIONAL_KEYWORDS,
     speculationKeywords: SPECULATION_KEYWORDS,
+    sensationalKeywords: SENSATIONAL_KEYWORDS,
+    cryptoSignalPattern: CRYPTO_SIGNAL_PATTERN,
+    positiveNewsKeywords: POSITIVE_NEWS_KEYWORDS,
+    negativeNewsKeywords: NEGATIVE_NEWS_KEYWORDS,
+    hardNegativeNewsPattern: HARD_NEGATIVE_NEWS_PATTERN,
     datocms: {
       // From export (1).json – override via env if your DatoCMS project uses different IDs
       newsItemTypeId: process.env.DATOCMS_NEWS_ITEM_TYPE_ID || '2041965',
@@ -148,6 +280,11 @@ export {
   PRIORITY_ASSET_SYMBOLS,
   EDUCATIONAL_KEYWORDS,
   SPECULATION_KEYWORDS,
+  SENSATIONAL_KEYWORDS,
+  CRYPTO_SIGNAL_PATTERN,
+  POSITIVE_NEWS_KEYWORDS,
+  NEGATIVE_NEWS_KEYWORDS,
+  HARD_NEGATIVE_NEWS_PATTERN,
   TITLE_MAX_LENGTH,
   CONTENT_MIN_LENGTH,
   CONTENT_MAX_LENGTH,

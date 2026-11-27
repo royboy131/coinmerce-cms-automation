@@ -28,6 +28,7 @@
  * @property {string} title
  * @property {string} url
  * @property {string|null} [description]
+ * @property {string|null} [sourceBody] - Full plain-text body fetched from the article URL.
  * @property {string|null} [category]
  * @property {string|null} [subcategory]
  * @property {Array<{ symbol?: string; sentiment?: number }>} [sentiment]

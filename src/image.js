@@ -105,11 +105,8 @@ export async function getArticleImageUrl(articleUrl, category, options = {}) {
         openaiApiKey,
         options.slug || 'article'
       );
-      if (brief?.seo_keywords?.length || brief?.medium) {
-        const label =
-          brief.medium === 'photography'
-            ? brief.subject || 'photography'
-            : `${brief.medium} — ${brief.icon_key || 'default'} / ${brief.background || 'light'}`;
+      if (brief?.seo_keywords?.length || brief?.scene || brief?.subject) {
+        const label = `editorial — ${(brief.scene || brief.subject || 'finance atmosphere').slice(0, 80)}`;
         console.log(`  Image brief: ${label}`);
         if (brief.seo_keywords?.length) {
           console.log(`  SEO keywords: ${brief.seo_keywords.join(', ')}`);

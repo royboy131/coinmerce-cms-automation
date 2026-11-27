@@ -11,8 +11,11 @@ import { readFileSync, existsSync } from 'fs';
 import { resolve, dirname } from 'path';
 import { fileURLToPath } from 'url';
 import { fetchNewsFeed } from './newsapi.js';
+import { fetchNewsFeed as fetchMessariNewsFeed } from './messari.js';
+import { fetchNewsFeed as fetchRssNewsFeed } from './rss.js';
 import { MOCK_ARTICLES } from './mockArticles.js';
 import { selectArticles } from './select.js';
+import { enrichArticleWithBody } from './fetchArticleBody.js';
 import { rewriteContent } from './rewrite.js';
 import { getArticleImageUrl } from './image.js';
 import { createClientAndCategories, publishArticle, buildArticlePayload } from './datocms.js';
@@ -72,9 +75,9 @@ async function run() {
   const config = loadConfig();
   const dryRun = process.argv.includes('--dry-run');
   const useMock = process.argv.includes('--mock');
-  if (!useMock && !config.newsapiAiApiKey) {
-    console.error('Missing NEWSAPI_AI_API_KEY. Set it in .env or use --mock for mock articles.');
-    process.exit(1);
+  // NewsAPI.ai → Messari → public RSS. No hard fail on missing paid keys.
+  if (!useMock && !config.newsapiAiApiKey && !config.messariApiKey) {
+    console.warn('No NEWSAPI_AI_API_KEY / MESSARI_API_KEY — will use public RSS feeds.');
   }
   if (!config.datocmsApiToken && !dryRun) {
     console.error('Missing DATOCMS_API_TOKEN. Set it in .env or environment.');
@@ -86,11 +89,29 @@ async function run() {
     console.log('Using mock articles (--mock).');
     articles = [...MOCK_ARTICLES];
   } else {
-    console.log('Fetching NewsAPI.ai news (last 24h)...');
-    articles = await fetchNewsFeed({
-      apiKey: config.newsapiAiApiKey,
-      limit: 50,
-    });
+    try {
+      console.log('Fetching NewsAPI.ai news (last 24h)...');
+      articles = await fetchNewsFeed({
+        apiKey: config.newsapiAiApiKey,
+        limit: 50,
+      });
+    } catch (newsApiErr) {
+      console.warn(
+        `NewsAPI.ai failed (${newsApiErr.message.slice(0, 120)}). Trying Messari...`
+      );
+      try {
+        if (!config.messariApiKey) throw new Error('No MESSARI_API_KEY');
+        articles = await fetchMessariNewsFeed({
+          apiKey: config.messariApiKey,
+          limit: 50,
+        });
+      } catch (messariErr) {
+        console.warn(
+          `Messari failed (${messariErr.message.slice(0, 120)}). Falling back to RSS...`
+        );
+        articles = await fetchRssNewsFeed({ limit: 50 });
+      }
+    }
   }
   console.log(`Fetched ${articles.length} articles.`);
 
@@ -110,11 +131,21 @@ async function run() {
     console.log(`  - ${article.title} [${category}]`);
   }
 
+  // Always enrich selected articles with full page body (RSS snippets are too thin).
+  console.log('Fetching full source body for selected article(s)...');
+  const enrichedSelected = [];
+  for (const item of selected) {
+    const enriched = await enrichArticleWithBody(item.article, { force: true });
+    const bodyLen = (enriched.sourceBody || enriched.description || '').length;
+    console.log(`  - body ${bodyLen} chars: ${item.article.title}`);
+    enrichedSelected.push({ article: enriched, category: item.category });
+  }
+
   if (dryRun) {
     console.log('Dry run: skipping DatoCMS publish and image generation.');
     const showArticles = process.argv.includes('--show-articles');
     if (showArticles) {
-      for (const { article, category } of selected) {
+      for (const { article, category } of enrichedSelected) {
         console.log(`\n--- Rewrite preview (no publish): ${article.title}`);
         const { locales } = await rewriteContent(article, config.openaiApiKey);
         printArticleToTerminal({
@@ -131,7 +162,7 @@ async function run() {
   const { client, categoryIdByName, config: fullConfig } = await createClientAndCategories(config.datocmsApiToken);
 
   const publishedIds = [];
-  for (const { article, category } of selected) {
+  for (const { article, category } of enrichedSelected) {
     console.log(`Processing: ${article.title}`);
     const { locales } = await rewriteContent(article, config.openaiApiKey);
     const enTitle = locales.en?.title || locales.nl?.title || article.title || '';

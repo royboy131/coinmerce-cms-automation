@@ -1,14 +1,15 @@
 /**
- * Coinmerce automated article image generator (v3).
+ * Coinmerce automated article image generator (v4 — editorial headers).
  *
  * Pipeline:
- * 1. GPT-4o reads article → brief (icon vs photography + icon_key + background)
- * 2a. Icon path: generate gradient background + download real Coinmerce 3D icon from Drive
- * 2b. Photography path: full editorial photo via GPT Image
- * 3. Composite icon onto background (or crop photo) → 1104×450
+ * 1. GPT-4o reads article → short atmospheric scene brief
+ * 2. GPT Image generates a full-bleed editorial finance header (no 3D icons)
+ * 3. Crop to 1104×450
+ *
+ * Style: high-end financial magazine / cinematic European fintech.
+ * Colors: navy, electric blue, soft lavender. No text/logos/tickers.
  *
  * Uses fetch + sharp (no openai/googleapis SDKs) to match project dependency policy.
- * Drive files must be shared as “anyone with the link can view”.
  * @module aiImage
  */
 
@@ -161,14 +162,18 @@ let styleCache = { key: null, value: null };
 
 /**
  * @typedef {object} ImageBriefV3
- * @property {'icon'|'photography'} medium
- * @property {string} [icon_key]
- * @property {'light'|'dark'|'gradient'|'purple'} [background]
+ * @property {'editorial'|'photography'} medium - Always treated as full-bleed editorial header.
+ * @property {string} [icon_key] - Deprecated (ignored for generation).
+ * @property {'light'|'dark'|'gradient'|'purple'} [background] - Deprecated mood hint only.
  * @property {string[]} people
- * @property {string} [photography_scene]
+ * @property {string} [photography_scene] - Short atmospheric scene for the header.
+ * @property {string} [scene] - Alias used by the v4 brief builder.
  * @property {string[]} seo_keywords
  * @property {string} [subject] - Display helper for logs
  */
+
+/** Fixed Coinmerce editorial header prompt shell. */
+export const EDITORIAL_HEADER_PROMPT_TEMPLATE = `Wide horizontal editorial news header for Coinmerce. Scene: {{SCENE}}. Atmospheric, cinematic, slightly abstract financial magazine style. Soft volumetric light, navy/cobalt/lavender color grade. Soft chart silhouettes or market motion allowed. No text, no logos, no 3D icon on a plain gradient. High-end European fintech mood, serious, cinematic. Wide banner composition roughly 1104x450.`;
 
 /**
  * Resolves brief.icon_key through TOPIC_TO_ICON → ICON_LIBRARY entry.
@@ -188,7 +193,7 @@ export function resolveIconMeta(iconKey) {
 }
 
 /**
- * Parses model output into an ImageBriefV3.
+ * Parses model output into an ImageBriefV3 (editorial scene brief).
  * @param {string} raw
  * @returns {ImageBriefV3}
  */
@@ -203,49 +208,59 @@ export function parseImageBrief(raw) {
     throw new Error(`Image brief was not valid JSON: ${text.slice(0, 200)}`);
   }
 
-  const medium = parsed.medium === 'photography' ? 'photography' : 'icon';
-  const bgRaw = String(parsed.background || 'light').toLowerCase();
+  const scene = String(
+    parsed.scene || parsed.photography_scene || parsed.subject || ''
+  ).trim();
+  const bgRaw = String(parsed.background || 'gradient').toLowerCase();
   const background = ['light', 'dark', 'gradient', 'purple'].includes(bgRaw)
     ? bgRaw
-    : 'light';
+    : 'gradient';
 
   return {
-    medium,
-    icon_key: String(parsed.icon_key || 'bitcoin').trim().toLowerCase(),
+    medium: 'editorial',
+    icon_key: String(parsed.icon_key || '').trim().toLowerCase(),
     background,
     people: Array.isArray(parsed.people) ? parsed.people.map(String).filter(Boolean) : [],
-    photography_scene: String(parsed.photography_scene || '').trim(),
+    photography_scene: scene,
+    scene,
     seo_keywords: Array.isArray(parsed.seo_keywords)
       ? parsed.seo_keywords.map(String).filter(Boolean).slice(0, 6)
       : [],
-    subject:
-      medium === 'photography'
-        ? String(parsed.photography_scene || parsed.people?.[0] || 'Editorial photography').trim()
-        : `icon:${String(parsed.icon_key || 'bitcoin').trim()}`,
+    subject: scene || 'Editorial financial atmosphere',
   };
 }
 
 /**
- * Builds the GPT Image prompt for photography mode.
+ * Builds the GPT Image prompt for the Coinmerce editorial news header.
+ *
+ * @param {ImageBriefV3 | { scene?: string, photography_scene?: string, people?: string[] }} brief
+ * @returns {string}
+ */
+export function buildEditorialHeaderPrompt(brief) {
+  let scene = String(brief?.scene || brief?.photography_scene || '').trim();
+  if (!scene) {
+    scene =
+      'soft abstract trading floor atmosphere with distant chart silhouettes and cool architectural glass light';
+  }
+  if (Array.isArray(brief?.people) && brief.people.length > 0) {
+    scene = `${scene}; subtle human presence suggesting ${brief.people.join(' and ')} without readable faces or logos`;
+  }
+  // Keep scene compact so the fixed template stays under model prompt limits.
+  const shortScene = scene.replace(/\s+/g, ' ').trim().slice(0, 280);
+  return EDITORIAL_HEADER_PROMPT_TEMPLATE.replace('{{SCENE}}', shortScene);
+}
+
+/**
+ * @deprecated Use buildEditorialHeaderPrompt — kept for older imports/tests.
  * @param {ImageBriefV3} brief
  * @returns {string}
  */
 export function buildPhotographyPrompt(brief) {
-  const peopleStr =
-    Array.isArray(brief?.people) && brief.people.length > 0
-      ? `Realistic editorial portrait of ${brief.people.join(' and ')}. Photorealistic likeness, professional attire, serious expression.`
-      : '';
-
-  return `Editorial press photograph in the style of Bloomberg or Financial Times.
-${peopleStr}
-${brief?.photography_scene || ''}
-Slightly cool, desaturated color grade. Dark navy vignette at edges.
-Subject sharp, background softly blurred. Professional, documentary, serious.
-Wide horizontal composition for a news header. No text, no graphics.`.trim();
+  return buildEditorialHeaderPrompt(brief);
 }
 
 /**
- * Step 1: article → structured visual brief (v3).
+ * Step 1: article → short atmospheric scene brief for an editorial header.
  * @param {{ title: string, description?: string, category?: string }} article
  * @param {string} apiKey
  * @returns {Promise<ImageBriefV3>}
@@ -257,38 +272,29 @@ export async function generateImageBriefFromArticle(article, apiKey) {
   const category = (article?.category || '').trim() || '';
   const articleText = [
     `Title: ${title}`,
-    description ? `Description: ${description}` : '',
+    description ? `Description: ${description.slice(0, 1200)}` : '',
     category ? `Category: ${category}` : '',
   ]
     .filter(Boolean)
     .join('\n');
 
-  const iconKeys = Object.keys(TOPIC_TO_ICON).join(', ');
-  const system = `You are the visual art director for Coinmerce, a Dutch cryptocurrency platform.
+  const system = `You are the visual art director for Coinmerce, a European cryptocurrency / fintech brand.
 
-Read the article and output a JSON object with exactly these fields:
+Create a JSON brief for a WIDE editorial news header image (not an icon, not a logo stamp).
 
+Return ONLY JSON:
 {
-  "medium": "icon" or "photography",
-  "icon_key": one of the icon keys listed below (only for medium=icon),
-  "background": "light", "dark", "gradient", or "purple",
-  "people": ["full names of real public figures if they are the PRIMARY subject"],
-  "photography_scene": "only for medium=photography: describe the editorial portrait or scene in 2 sentences",
+  "scene": "one short sentence: atmospheric finance/crypto scene (trading floor, charts, glass architecture, macro mood, market motion). No brand names as logos, no readable tickers, no UI screens with text.",
+  "people": ["optional real public figures ONLY if they are the primary subject — otherwise []"],
   "seo_keywords": ["4 to 6 descriptive keywords for Google image search"]
 }
 
-MEDIUM RULES:
-- Use "photography" ONLY when the article is primarily about a named real person, political figure, or specific company event.
-- Use "icon" for everything else: crypto prices, market news, blockchain, DeFi, regulation (without a named person), macroeconomics, technology, security, investing.
-
-BACKGROUND RULES:
-- "light": positive news, new listings, partnerships, upward market moves, product launches
-- "dark": serious news, security issues, regulation, macro concerns, market downturns
-- "gradient": big market moments, Bitcoin milestones, major news
-- "purple": EU regulation, compliance, MiCAR, legal topics
-
-ICON KEYS — choose the single best match:
-${iconKeys}
+SCENE RULES:
+- Think Bloomberg / Financial Times / high-end European fintech magazine.
+- Prefer atmosphere over literal product shots.
+- Soft chart silhouettes and market motion are allowed; no readable text or tickers.
+- Coinmerce color mood: navy, electric blue, soft lavender (describe mood, do not place logos).
+- NEVER request a 3D icon, flat logo, or single object on a plain gradient.
 
 Output ONLY valid JSON.`;
 
@@ -305,8 +311,8 @@ Output ONLY valid JSON.`;
         { role: 'system', content: system },
         { role: 'user', content: `ARTICLE:\n\n${articleText}` },
       ],
-      max_tokens: 600,
-      temperature: 0.4,
+      max_tokens: 500,
+      temperature: 0.5,
       response_format: { type: 'json_object' },
     }),
   });
@@ -444,14 +450,24 @@ IMPORTANT: Generate ONLY the background. No objects, no icons, no coins, no peop
 }
 
 /**
- * Generates editorial photography for people/events.
+ * Generates a full-bleed Coinmerce editorial news header.
+ * @param {ImageBriefV3} brief
+ * @param {string} apiKey
+ * @returns {Promise<Buffer>}
+ */
+export async function generateEditorialHeader(brief, apiKey) {
+  console.log('  Generating editorial finance header...');
+  return generateImageBuffer(buildEditorialHeaderPrompt(brief), apiKey, { quality: 'high' });
+}
+
+/**
+ * @deprecated Alias of generateEditorialHeader.
  * @param {ImageBriefV3} brief
  * @param {string} apiKey
  * @returns {Promise<Buffer>}
  */
 export async function generatePhotography(brief, apiKey) {
-  console.log('  Generating editorial photography...');
-  return generateImageBuffer(buildPhotographyPrompt(brief), apiKey, { quality: 'high' });
+  return generateEditorialHeader(brief, apiKey);
 }
 
 /**
@@ -543,7 +559,7 @@ export async function describeStyleFromImageUrls(imageUrls, apiKey) {
   const content = [
     {
       type: 'text',
-      text: `These images are Coinmerce news headers. In 2-4 short sentences, describe the visual style focusing on soft inflated 3D brand icons, clean gradient backgrounds, and calm European fintech mood. Output only the description.`,
+      text: `These images are Coinmerce news headers. In 2-4 short sentences, describe the visual style focusing on atmospheric editorial finance photography/illustration, navy/cobalt/lavender color grade, soft light, and calm European fintech mood. No 3D icons. Output only the description.`,
     },
     ...urls.map((url) => ({
       type: 'image_url',
@@ -585,30 +601,20 @@ export async function getCachedStyleDescription(fileKey, imageUrls, apiKey) {
 }
 
 /**
- * Full v3 pipeline: article → brief → icon+background or photography → 1104×450.
+ * Full v4 pipeline: article → scene brief → editorial header → 1104×450.
+ * Always generates a full-bleed atmospheric finance image (never icon-on-gradient).
+ *
  * @param {{ title: string, description?: string, category?: string }} article
  * @param {string} apiKey
  * @param {string} [slug]
  * @returns {Promise<{ localPath: string, brief: ImageBriefV3 }>}
  */
 export async function generateArticleImageFromArticle(article, apiKey, slug = 'article') {
-  console.log('  Image pipeline v3: building scene brief...');
+  console.log('  Image pipeline v4: editorial finance header...');
   const brief = await generateImageBriefFromArticle(article, apiKey);
-
-  let finalBuffer;
-  if (brief.medium === 'photography') {
-    const photoBuffer = await generatePhotography(brief, apiKey);
-    finalBuffer = await cropToFinalSize(photoBuffer);
-  } else {
-    const iconMeta = resolveIconMeta(brief.icon_key);
-    console.log(`  Icon: ${iconMeta.name} (${iconMeta.libraryKey})`);
-    const [backgroundBuffer, iconBuffer] = await Promise.all([
-      generateBackground(brief.background || 'light', apiKey),
-      downloadIconFromDrive(iconMeta.fileId, iconMeta.name),
-    ]);
-    finalBuffer = await compositeIconOnBackground(backgroundBuffer, iconBuffer);
-  }
-
+  console.log(`  Scene: ${(brief.scene || brief.subject || '').slice(0, 120)}`);
+  const photoBuffer = await generateEditorialHeader(brief, apiKey);
+  const finalBuffer = await cropToFinalSize(photoBuffer);
   const localPath = writeImageFile(finalBuffer, slug);
   return { localPath, brief };
 }

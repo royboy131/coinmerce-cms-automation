@@ -11,6 +11,22 @@ import { DO_NOT_TRANSLATE_GLOSSARY, enforceEnglishGlossary } from './rewrite.js'
 const KNOWLEDGE_BASE_RECORD_TYPE_ID = 'KFpXyLNqTf66t-qWTWL3hQ';
 
 /**
+ * Builds a knowledge-base URL slug from a title, stripping tickers in parentheses
+ * so titles like "Avalanche (AVAX) vs Binance Coin (BNB)" become
+ * `avalanche-vs-binance-coin` (matches coinmerce.io/kennisbank/…).
+ *
+ * @param {string} title - Article title.
+ * @returns {string} URL-safe slug without ticker symbols.
+ */
+export function knowledgeBaseSlugFromTitle(title) {
+  const withoutTickers = String(title || '')
+    .replace(/\([^)]*\)/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+  return slugFromTitle(withoutTickers);
+}
+
+/**
  * Parses optional YAML-like frontmatter at the top of a markdown file.
  * Supports simple `key: "value"` or `key: value` lines between --- fences.
  * @param {string} raw
@@ -186,7 +202,7 @@ export function buildKnowledgeBaseMetaDescription(bodyMarkdown, maxLen = 155) {
  * @param {number} [maxChars=6000] - Soft maximum characters per chunk.
  * @returns {string[]} Ordered chunks that rejoin (with blank lines) to the original.
  */
-export function splitMarkdownIntoChunks(markdown, maxChars = 6000) {
+export function splitMarkdownIntoChunks(markdown, maxChars = 3500) {
   const blocks = (markdown || '').split(/\n{2,}/);
   const chunks = [];
   let current = '';
@@ -206,6 +222,10 @@ export function splitMarkdownIntoChunks(markdown, maxChars = 6000) {
   return chunks;
 }
 
+/** Strong Dutch leftovers that should not remain in EN/DE bodies. */
+const DUTCH_LEFTOVER_RE =
+  /\b(verwachting|ondergrens|middenwaarde|bovengrens|veelgestelde vragen|geen financieel advies|bedragen berekend|koersscenario|cryptomarkt|toekomstige ontwikkelingen|ApeCoin kopen bij|Waarvoor heb je|Dit artikel is geen)\b/i;
+
 /**
  * Translates a single markdown fragment to the target language as plain text.
  * Using plain text (instead of a JSON envelope) avoids JSON truncation on long
@@ -214,9 +234,13 @@ export function splitMarkdownIntoChunks(markdown, maxChars = 6000) {
  * @param {string} langName - Human-readable language name (e.g. "German").
  * @param {'en'|'de'} targetLocale - Target locale code.
  * @param {string} apiKey - OpenAI API key.
+ * @param {{ strict?: boolean }} [opts]
  * @returns {Promise<string>} The translated markdown fragment.
  */
-async function translateMarkdownChunk(chunk, langName, targetLocale, apiKey) {
+async function translateMarkdownChunk(chunk, langName, targetLocale, apiKey, opts = {}) {
+  const strict = opts.strict
+    ? ' CRITICAL: The input still contains Dutch. Translate EVERY Dutch sentence and heading fully into the target language. Leaving Dutch text is a failure.'
+    : '';
   const res = await fetch('https://api.openai.com/v1/chat/completions', {
     method: 'POST',
     headers: {
@@ -225,12 +249,12 @@ async function translateMarkdownChunk(chunk, langName, targetLocale, apiKey) {
     },
     body: JSON.stringify({
       model: process.env.KB_TRANSLATE_MODEL || 'gpt-4o-mini',
-      temperature: 0.3,
+      temperature: 0.2,
       max_tokens: 8000,
       messages: [
         {
           role: 'system',
-          content: `You translate a fragment of a Coinmerce knowledge base article from Dutch to ${langName} (${targetLocale}). Translate the meaning naturally. Preserve the markdown EXACTLY: ## / ### headings, **bold** labels, "- " bullet lists (one item per line), blank lines between blocks, and --- separators. Keep euro amounts (e.g. €0,19) and token tickers (XLM, BTC, USDC) unchanged. Do not add, remove, summarize, or explain anything. Output ONLY the translated markdown fragment with no extra commentary and no surrounding code fences. ${DO_NOT_TRANSLATE_GLOSSARY}`,
+          content: `You translate a fragment of a Coinmerce knowledge base article from Dutch to ${langName} (${targetLocale}). Translate the meaning naturally and COMPLETELY — every heading and paragraph must be in ${langName}, never leave Dutch sentences. Preserve the markdown EXACTLY: ## / ### headings, **bold** labels, "- " bullet lists (one item per line), blank lines between blocks, and --- separators. Keep euro amounts (e.g. €0,19) and token tickers (XLM, BTC, USDC, APE) unchanged. Do not add, remove, summarize, or explain anything. Output ONLY the translated markdown fragment with no extra commentary and no surrounding code fences.${strict} ${DO_NOT_TRANSLATE_GLOSSARY}`,
         },
         { role: 'user', content: chunk },
       ],
@@ -245,6 +269,36 @@ async function translateMarkdownChunk(chunk, langName, targetLocale, apiKey) {
     throw new Error('OpenAI translation truncated (finish_reason=length); chunk too large');
   }
   return (choice?.message?.content || '').trim();
+}
+
+/**
+ * Re-translates any blocks that still look Dutch after the first pass.
+ * @param {string} markdown
+ * @param {string} langName
+ * @param {'en'|'de'} targetLocale
+ * @param {string} apiKey
+ * @returns {Promise<string>}
+ */
+async function repairUntranslatedDutch(markdown, langName, targetLocale, apiKey) {
+  const blocks = (markdown || '').split(/\n{2,}/);
+  const out = [];
+  let repaired = 0;
+  for (const block of blocks) {
+    if (DUTCH_LEFTOVER_RE.test(block)) {
+      // eslint-disable-next-line no-await-in-loop
+      const fixed = await translateMarkdownChunk(block, langName, targetLocale, apiKey, {
+        strict: true,
+      });
+      out.push(fixed || block);
+      repaired += 1;
+    } else {
+      out.push(block);
+    }
+  }
+  if (repaired) {
+    console.log(`Repaired ${repaired} untranslated ${targetLocale} block(s)`);
+  }
+  return out.join('\n\n');
 }
 
 /**
@@ -312,9 +366,24 @@ async function translateKnowledgeBaseToLocale(source, targetLocale, apiKey) {
   for (const chunk of chunks) {
     // Sequential to keep a stable, ordered result and avoid rate spikes.
     // eslint-disable-next-line no-await-in-loop
-    translatedChunks.push(await translateMarkdownChunk(chunk, langName, targetLocale, apiKey));
+    let translated = await translateMarkdownChunk(chunk, langName, targetLocale, apiKey);
+    if (DUTCH_LEFTOVER_RE.test(translated)) {
+      // eslint-disable-next-line no-await-in-loop
+      translated = await translateMarkdownChunk(chunk, langName, targetLocale, apiKey, {
+        strict: true,
+      });
+    }
+    translatedChunks.push(translated);
   }
-  const translatedBody = translatedChunks.join('\n\n');
+  let translatedBody = translatedChunks.join('\n\n');
+  if (DUTCH_LEFTOVER_RE.test(translatedBody)) {
+    translatedBody = await repairUntranslatedDutch(
+      translatedBody,
+      langName,
+      targetLocale,
+      apiKey
+    );
+  }
 
   const bodyMarkdown = ensureKnowledgeBaseDisclaimer(
     enforceEnglishGlossary(translatedBody || source.bodyMarkdown),
@@ -336,26 +405,34 @@ async function translateKnowledgeBaseToLocale(source, targetLocale, apiKey) {
  * Translates knowledge-base fields to en and de using OpenAI. The Dutch source's
  * meta title/description (authored, or derived from title/body) are resolved
  * first and then translated per locale.
- * @param {{ title: string, bodyMarkdown: string, category: string, metaTitle?: string, metaDescription?: string }} source
+ * @param {{ title: string, bodyMarkdown: string, category: string, metaTitle?: string, metaDescription?: string, slug?: string }} source
  * @param {string} apiKey
- * @returns {Promise<Record<string, { title: string, bodyMarkdown: string, category: string, metaTitle: string, metaDescription: string }>>}
+ * @returns {Promise<Record<string, { title: string, bodyMarkdown: string, category: string, metaTitle: string, metaDescription: string, slug?: string }>>}
  */
 export async function translateKnowledgeBaseLocales(source, apiKey) {
   const nlBody = ensureKnowledgeBaseDisclaimer(source.bodyMarkdown, 'nl');
   const nlMetaTitle = (source.metaTitle || '').trim() || clampWords(source.title || '', 60);
   const nlMetaDescription =
     (source.metaDescription || '').trim() || buildKnowledgeBaseMetaDescription(source.bodyMarkdown || '');
+  const sharedSlug =
+    (source.slug || '').trim() || knowledgeBaseSlugFromTitle(source.title || '');
   const nl = {
     ...source,
     bodyMarkdown: nlBody,
     metaTitle: nlMetaTitle,
     metaDescription: nlMetaDescription,
+    slug: sharedSlug,
   };
   const [en, de] = await Promise.all([
     translateKnowledgeBaseToLocale(nl, 'en', apiKey),
     translateKnowledgeBaseToLocale(nl, 'de', apiKey),
   ]);
-  return { nl, en, de };
+  // Keep one shared URL slug across locales (no tickers), unless a locale overrides later.
+  return {
+    nl,
+    en: { ...en, slug: sharedSlug },
+    de: { ...de, slug: sharedSlug },
+  };
 }
 
 /**
@@ -367,7 +444,7 @@ export async function translateKnowledgeBaseLocales(source, apiKey) {
  * its body.
  *
  * @param {object} client - DatoCMS CMA client.
- * @param {{ locales: Record<string, { title: string, bodyMarkdown: string, category: string, metaTitle?: string, metaDescription?: string }>, canonicalEnabled?: boolean }} payload
+ * @param {{ locales: Record<string, { title: string, bodyMarkdown: string, category: string, metaTitle?: string, metaDescription?: string, slug?: string }>, canonicalEnabled?: boolean }} payload
  * @param {{ createAsDraft?: boolean }} [options]
  * @returns {Promise<{ id: string }>}
  */
@@ -384,7 +461,10 @@ export async function publishKnowledgeBaseRecord(client, payload, options = {}) 
   for (const loc of locales) {
     const data = payload.locales[loc];
     label[loc] = data.title;
-    slug[loc] = slugFromTitle(data.title);
+    const explicitSlug = (data.slug || '').trim();
+    slug[loc] = explicitSlug
+      ? slugFromTitle(explicitSlug)
+      : knowledgeBaseSlugFromTitle(data.title);
     category[loc] = data.category;
     content[loc] = markdownToKnowledgeBaseDast(
       ensureKnowledgeBaseDisclaimer(data.bodyMarkdown, loc)
@@ -425,7 +505,7 @@ export async function publishKnowledgeBaseRecord(client, payload, options = {}) 
 /**
  * Loads a markdown knowledge-base file and extracts title, body, and optional meta.
  * @param {string} filePath
- * @returns {{ title: string, bodyMarkdown: string, category: string, metaTitle?: string, metaDescription?: string }}
+ * @returns {{ title: string, bodyMarkdown: string, category: string, metaTitle?: string, metaDescription?: string, slug?: string }}
  */
 export function loadKnowledgeBaseMarkdown(filePath) {
   const raw = readFileSync(filePath, 'utf-8');
@@ -438,6 +518,7 @@ export function loadKnowledgeBaseMarkdown(filePath) {
     category: frontmatter.category || 'Crypto',
     metaTitle: frontmatter.meta_title,
     metaDescription: frontmatter.meta_description,
+    slug: frontmatter.slug,
   };
 }
 

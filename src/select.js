@@ -52,10 +52,10 @@ function titleSimilarity(a, b) {
 /**
  * Scores a single article for Coinmerce relevance.
  * @param {import('./types.js').MessariArticle} article
- * @param {{ categories: string[], trustedSourceNames: Set<string>, priorityAssetSymbols: Set<string>, educationalKeywords: string[], speculationKeywords: string[] }} config
+ * @param {{ categories: string[], trustedSourceNames: Set<string>, priorityAssetSymbols: Set<string>, educationalKeywords: string[], speculationKeywords: string[], sensationalKeywords: string[], cryptoSignalPattern: RegExp, positiveNewsKeywords?: string[], negativeNewsKeywords?: string[], hardNegativeNewsPattern?: RegExp }} config
  * @param {number} index - Index in the list (used for recency: lower index = newer).
  * @param {number} total - Total number of articles (for normalizing recency).
- * @returns {{ score: number, category: string }}
+ * @returns {{ score: number, category: string, isHardNegative: boolean }}
  */
 function scoreArticle(article, config, index, total) {
   const title = article.title || '';
@@ -67,6 +67,17 @@ function scoreArticle(article, config, index, total) {
 
   let score = 0;
   const category = inferCategory(title, article.description, assets);
+
+  // Crypto relevance is required — Decrypt/Cointelegraph also publish non-crypto tech/cyber pieces.
+  const hasPriorityAsset = [...symbols].some((sym) => config.priorityAssetSymbols.has(sym));
+  const hasCryptoSignal =
+    hasPriorityAsset ||
+    (config.cryptoSignalPattern && config.cryptoSignalPattern.test(`${title} ${article.description || ''}`));
+  if (hasCryptoSignal) {
+    score += 35;
+  } else {
+    score -= 60;
+  }
 
   // Category match: being in a clear category is good
   if (config.categories.includes(category)) {
@@ -102,9 +113,59 @@ function scoreArticle(article, config, index, total) {
     }
   }
 
+  // Prefer calm headlines over sensational / thriller framing
+  for (const kw of config.sensationalKeywords || []) {
+    if (text.includes(kw.toLowerCase())) {
+      score -= 25;
+      break;
+    }
+  }
+
+  // Prefer constructive crypto news (adoption, launches, inflows) over crackdowns/hacks.
+  // Tax/levy stories often contain "approved"/"passes" — don't treat those as positive.
+  const isTaxStory = /\b(tax law|gains levy|capital-?gains tax|crypto tax|belasting)\b/i.test(text);
+  let positiveHit = false;
+  if (!isTaxStory) {
+    for (const kw of config.positiveNewsKeywords || []) {
+      if (text.includes(kw.toLowerCase())) {
+        score += 28;
+        positiveHit = true;
+        break;
+      }
+    }
+  }
+  if (!positiveHit) {
+    for (const kw of config.negativeNewsKeywords || []) {
+      if (text.includes(kw.toLowerCase())) {
+        score -= 35;
+        break;
+      }
+    }
+  }
+  if (isTaxStory) {
+    score -= 15;
+  }
+
   // Penalize webinar/video/event-style pieces (poor fit for Coinmerce news)
   if (/\b(webinar|live stream|livestream|watch now|\(video\))\b/i.test(text)) {
     score -= 30;
+  }
+
+  // Penalize thin daily roundups — RSS often has almost no body, so rewrite
+  // models invent prices/facts to fill the required article length.
+  if (
+    /\b(here'?s what happened|what happened in crypto today|crypto news today|daily (crypto )?round[- ]?up|crypto today)\b/i.test(
+      text
+    )
+  ) {
+    score -= 40;
+  }
+
+  const descriptionLength = (article.description || '').trim().length;
+  if (descriptionLength > 0 && descriptionLength < 180) {
+    score -= 25;
+  } else if (descriptionLength === 0) {
+    score -= 35;
   }
 
   // Recency: newer articles get a small boost (higher score for lower index)
@@ -112,7 +173,15 @@ function scoreArticle(article, config, index, total) {
     score += Math.round(10 * (1 - index / total));
   }
 
-  return { score, category };
+  const isHardNegative = Boolean(
+    config.hardNegativeNewsPattern &&
+      config.hardNegativeNewsPattern.test(`${title} ${article.description || ''}`)
+  );
+  if (isHardNegative) {
+    score -= 20;
+  }
+
+  return { score, category, isHardNegative };
 }
 
 /**
@@ -138,10 +207,18 @@ export function selectArticles(candidates, limit = 2, options = {}) {
     ? withScores.filter((item) => item.category === options.category)
     : withScores;
 
+  // Drop clearly off-topic / non-crypto pieces even if the feed is thin.
+  const MIN_ACCEPTABLE_SCORE = 0;
+  const eligible = pool.filter((item) => item.score >= MIN_ACCEPTABLE_SCORE);
+
+  // Prefer non-hack / non-sanctions stories whenever enough alternatives exist.
+  const constructive = eligible.filter((item) => !item.isHardNegative);
+  const rankedPool = constructive.length >= limit ? constructive : eligible;
+
   const selected = [];
   const SIMILARITY_THRESHOLD = 0.4;
 
-  for (const item of pool) {
+  for (const item of rankedPool) {
     if (selected.length >= limit) break;
     const title = item.article.title || '';
     const tooSimilar = selected.some(

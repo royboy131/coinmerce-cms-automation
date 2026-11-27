@@ -6,7 +6,7 @@
   "main": "src/run.js",
   "scripts": {
     "run": "node src/run.js",
-    "test": "node --test src/select.test.js src/dast.test.js src/aiImage.test.js src/rewrite.test.js"
+    "test": "node --test src/select.test.js src/dast.test.js src/aiImage.test.js src/rewrite.test.js src/fetchArticleBody.test.js scripts/apply-numbered-steps.test.js scripts/publish-verwachting-from-docx.test.js"
   },
   "engines": {
     "node": ">=18"

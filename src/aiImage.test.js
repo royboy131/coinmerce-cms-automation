@@ -1,5 +1,5 @@
 /**
- * Unit tests for Coinmerce image pipeline v3.
+ * Unit tests for Coinmerce image pipeline v4 (editorial finance headers).
  */
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
@@ -7,45 +7,45 @@ import sharp from 'sharp';
 import {
   parseImageBrief,
   resolveIconMeta,
+  buildEditorialHeaderPrompt,
   buildPhotographyPrompt,
   compositeIconOnBackground,
   TOPIC_TO_ICON,
   BACKGROUNDS,
   IMAGE_OUTPUT_WIDTH,
   IMAGE_OUTPUT_HEIGHT,
+  EDITORIAL_HEADER_PROMPT_TEMPLATE,
 } from './aiImage.js';
 
 describe('parseImageBrief', () => {
-  it('parses v3 icon brief', () => {
+  it('parses editorial scene brief', () => {
     const brief = parseImageBrief(
       JSON.stringify({
-        medium: 'icon',
-        icon_key: 'hack',
-        background: 'dark',
+        scene: 'Quiet trading floor with soft blue chart silhouettes',
         people: [],
-        photography_scene: '',
-        seo_keywords: ['bitcoin', 'security', 'hack'],
+        seo_keywords: ['bitcoin', 'markets', 'trading'],
       })
     );
-    assert.equal(brief.medium, 'icon');
-    assert.equal(brief.icon_key, 'hack');
-    assert.equal(brief.background, 'dark');
-    assert.deepEqual(brief.seo_keywords, ['bitcoin', 'security', 'hack']);
+    assert.equal(brief.medium, 'editorial');
+    assert.match(brief.scene, /trading floor/i);
+    assert.equal(brief.photography_scene, brief.scene);
+    assert.deepEqual(brief.seo_keywords, ['bitcoin', 'markets', 'trading']);
   });
 
-  it('parses photography brief and strips fences', () => {
+  it('accepts photography_scene alias and strips fences', () => {
     const brief = parseImageBrief(
-      '```json\n{"medium":"photography","icon_key":"bitcoin","background":"light","people":["Michael Saylor"],"photography_scene":"Portrait at a conference","seo_keywords":["saylor"]}\n```'
+      '```json\n{"medium":"photography","people":["Michael Saylor"],"photography_scene":"Glass atrium with soft market light","seo_keywords":["saylor"]}\n```'
     );
-    assert.equal(brief.medium, 'photography');
+    assert.equal(brief.medium, 'editorial');
     assert.deepEqual(brief.people, ['Michael Saylor']);
-    assert.match(brief.photography_scene, /conference/i);
+    assert.match(brief.photography_scene, /Glass atrium/i);
+    assert.match(brief.scene, /Glass atrium/i);
   });
 
-  it('defaults unknown medium to icon and invalid background to light', () => {
-    const brief = parseImageBrief('{"medium":"3d","background":"neon"}');
-    assert.equal(brief.medium, 'icon');
-    assert.equal(brief.background, 'light');
+  it('forces editorial medium and defaults invalid background to gradient', () => {
+    const brief = parseImageBrief('{"medium":"icon","background":"neon"}');
+    assert.equal(brief.medium, 'editorial');
+    assert.equal(brief.background, 'gradient');
   });
 
   it('throws on invalid JSON', () => {
@@ -54,7 +54,7 @@ describe('parseImageBrief', () => {
 });
 
 describe('resolveIconMeta', () => {
-  it('maps topic keys through TOPIC_TO_ICON', () => {
+  it('still maps legacy topic keys (kept for Drive helpers)', () => {
     assert.equal(resolveIconMeta('hack').libraryKey, 'locks-purple');
     assert.equal(resolveIconMeta('bitcoin').libraryKey, 'bitcoin');
     assert.equal(resolveIconMeta('micar').libraryKey, 'micar');
@@ -67,22 +67,41 @@ describe('resolveIconMeta', () => {
   });
 });
 
-describe('buildPhotographyPrompt', () => {
-  it('includes people and scene', () => {
-    const prompt = buildPhotographyPrompt({
-      medium: 'photography',
-      people: ['Kathy Hochul'],
+describe('buildEditorialHeaderPrompt', () => {
+  it('uses the Coinmerce editorial template with scene', () => {
+    const prompt = buildEditorialHeaderPrompt({
+      scene: 'Macro trading floor with navy glass reflections',
+      people: [],
+      seo_keywords: [],
+    });
+    assert.match(prompt, /Wide horizontal editorial news header for Coinmerce/);
+    assert.match(prompt, /Macro trading floor/);
+    assert.match(prompt, /navy\/cobalt\/lavender/);
+    assert.match(prompt, /No text, no logos/);
+    assert.match(prompt, /no 3D icon on a plain gradient/i);
+    assert.ok(EDITORIAL_HEADER_PROMPT_TEMPLATE.includes('{{SCENE}}'));
+  });
+
+  it('includes people hint without requiring logos', () => {
+    const prompt = buildEditorialHeaderPrompt({
       photography_scene: 'Speaking at a press conference.',
+      people: ['Kathy Hochul'],
       seo_keywords: [],
     });
     assert.match(prompt, /Kathy Hochul/);
     assert.match(prompt, /press conference/i);
-    assert.match(prompt, /Bloomberg/);
+    assert.doesNotMatch(prompt, /Bloomberg/);
+  });
+
+  it('buildPhotographyPrompt aliases to editorial prompt', () => {
+    const a = buildEditorialHeaderPrompt({ scene: 'Soft chart glow over a city skyline' });
+    const b = buildPhotographyPrompt({ scene: 'Soft chart glow over a city skyline' });
+    assert.equal(a, b);
   });
 });
 
 describe('compositeIconOnBackground', () => {
-  it('outputs 1104x450 PNG', async () => {
+  it('outputs 1104x450 PNG (legacy helper)', async () => {
     const bg = await sharp({
       create: {
         width: 1536,
